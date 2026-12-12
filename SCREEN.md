@@ -1,7 +1,7 @@
 # Pantallas compartidas (`es.fames.beam.screen`)
 
-Ver la pantalla de otro dispositivo vinculado en tiempo real: desde el móvil, la de su PC;
-desde el PC, la de cualquiera de sus móviles. Capa propia sobre Beam.
+Ver la pantalla de otro dispositivo vinculado en tiempo real (la de cualquiera de los vinculados
+que comparta la suya). Capa propia sobre Beam.
 
 ```kotlin
 val screens = BeamScreens(beam, capturer = DesktopScreenCapturer())   // null = no deja ver la suya

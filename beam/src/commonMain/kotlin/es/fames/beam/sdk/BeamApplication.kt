@@ -63,6 +63,13 @@ class BeamApplication internal constructor(
     val connectedPeers: StateFlow<List<String>> get() = beamConnection.connectedPeers
     val linkEvents: Flow<LinkEvent> get() = beamConnection.linkEvents
 
+    /**
+     * Id del peer cada vez que se abre una sesión con él, también cuando sustituye a una anterior
+     * (en ese caso [connectedPeers] no cambia). Para rehacer lo que dependa de la sesión, como
+     * volver a suscribirse a algo.
+     */
+    val peerSessions: Flow<String> get() = beamConnection.sessionOpened
+
     /** Código que este Desktop está mostrando ahora mismo para que un Android se empareje (null si no aplica). */
     val pairingCode: StateFlow<String?> get() = beamConnection.pairingCode
 

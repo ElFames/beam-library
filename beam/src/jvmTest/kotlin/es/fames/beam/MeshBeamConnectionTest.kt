@@ -130,7 +130,7 @@ class MeshBeamConnectionTest {
     }
 
     @Test
-    fun `red 1 a 1 - vincular un segundo PC desvincula el primero y se lo dice`() = runBlocking {
+    fun `N a N - un movil vincula dos PCs, siguen los dos activos y habla con los dos`() = runBlocking {
         val desktopA = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18883, requestedTcpPort = 19993))
         val desktopB = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18884, requestedTcpPort = 19994))
         val android = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18885, requestedTcpPort = 19995))
@@ -142,20 +142,83 @@ class MeshBeamConnectionTest {
 
             val codeA = withTimeout(5_000) { desktopA.pairingCode.filterNotNull().first() }
             assertTrue(android.pairWithCode("127.0.0.1", 19993, codeA) is BeamResult.Success)
-
             val codeB = withTimeout(5_000) { desktopB.pairingCode.filterNotNull().first() }
             assertTrue(android.pairWithCode("127.0.0.1", 19994, codeB) is BeamResult.Success)
 
-            // El móvil solo tiene un PC: el último.
-            assertEquals(listOf(desktopB.deviceId), android.activeDevices(PeerRole.NODE).map { it.deviceId })
-            // El PC anterior se entera y se cierra su sesión.
-            withTimeout(5_000) { while (desktopA.activeDevice(PeerRole.HUB) != null) delay(50) }
-            withTimeout(5_000) { android.connectedPeers.first { desktopA.deviceId !in it } }
-            assertEquals(android.deviceId, desktopB.activeDevice(PeerRole.HUB)?.deviceId)
+            // Vincular el segundo no desvincula el primero.
+            assertEquals(setOf(desktopA.deviceId, desktopB.deviceId), android.activeDevices(PeerRole.NODE).map { it.deviceId }.toSet())
+            assertEquals(android.deviceId, desktopA.activeDevice(PeerRole.HUB)?.deviceId)
+            withTimeout(10_000) { android.connectedPeers.first { it.toSet() == setOf(desktopA.deviceId, desktopB.deviceId) } }
+
+            val atA = async(start = CoroutineStart.UNDISPATCHED) { desktopA.observeIncoming(TypeA.serializer()).first() }
+            val atB = async(start = CoroutineStart.UNDISPATCHED) { desktopB.observeIncoming(TypeA.serializer()).first() }
+            assertTrue(android.send(desktopA.deviceId, TypeA("a A"), TypeA.serializer()) is BeamResult.Success)
+            assertTrue(android.send(desktopB.deviceId, TypeA("a B"), TypeA.serializer()) is BeamResult.Success)
+            assertEquals(android.deviceId to TypeA("a A"), withTimeout(5_000) { atA.await() })
+            assertEquals(android.deviceId to TypeA("a B"), withTimeout(5_000) { atB.await() })
         } finally {
             desktopA.shutdown()
             desktopB.shutdown()
             android.shutdown()
+            delay(200)
+        }
+    }
+
+    @Test
+    fun `N a N - dos PCs se vinculan entre si y dos moviles tambien`() = runBlocking {
+        val pcA = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18891, requestedTcpPort = 20001))
+        val pcB = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18892, requestedTcpPort = 20002))
+        val phoneA = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18893, requestedTcpPort = 20003))
+        val phoneB = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18894, requestedTcpPort = 20004))
+
+        try {
+            pcA.start("PC A", PeerRole.NODE, "pc")
+            pcB.start("PC B", PeerRole.NODE, "pc")
+            phoneA.start("Movil A", PeerRole.HUB, "movil")
+            phoneB.start("Movil B", PeerRole.HUB, "movil")
+
+            // PC ↔ PC: B enseña su código y A lo teclea.
+            val pcCode = withTimeout(5_000) { pcB.pairingCode.filterNotNull().first() }
+            assertTrue(pcA.pairWithCode("127.0.0.1", 20002, pcCode) is BeamResult.Success)
+            // Móvil ↔ móvil: también los móviles tienen código.
+            val phoneCode = withTimeout(5_000) { phoneB.pairingCode.filterNotNull().first() }
+            assertTrue(phoneA.pairWithCode("127.0.0.1", 20004, phoneCode) is BeamResult.Success)
+
+            assertEquals(pcB.deviceId, pcA.activeDevice(PeerRole.NODE)?.deviceId)
+            assertEquals(pcA.deviceId, pcB.activeDevice(PeerRole.NODE)?.deviceId)
+            assertEquals(phoneB.deviceId, phoneA.activeDevice(PeerRole.HUB)?.deviceId)
+            assertEquals(phoneA.deviceId, phoneB.activeDevice(PeerRole.HUB)?.deviceId)
+
+            val atPcB = async(start = CoroutineStart.UNDISPATCHED) { pcB.observeIncoming(TypeA.serializer()).first().second }
+            val atPhoneA = async(start = CoroutineStart.UNDISPATCHED) { phoneA.observeIncoming(TypeA.serializer()).first().second }
+            assertTrue(pcA.send(pcB.deviceId, TypeA("de PC a PC"), TypeA.serializer()) is BeamResult.Success)
+            assertTrue(phoneB.send(phoneA.deviceId, TypeA("de movil a movil"), TypeA.serializer()) is BeamResult.Success)
+            assertEquals("de PC a PC", withTimeout(5_000) { atPcB.await() }.value)
+            assertEquals("de movil a movil", withTimeout(5_000) { atPhoneA.await() }.value)
+        } finally {
+            pcA.shutdown()
+            pcB.shutdown()
+            phoneA.shutdown()
+            phoneB.shutdown()
+            delay(200)
+        }
+    }
+
+    @Test
+    fun `N a N - un codigo erroneo no deja mandar mensajes ni vincula`() = runBlocking {
+        val pc = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18895, requestedTcpPort = 20005))
+        val stranger = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 18896, requestedTcpPort = 20006))
+        try {
+            pc.start("PC", PeerRole.NODE, "pc")
+            stranger.start("Otro", PeerRole.NODE, "pc")
+            val code = withTimeout(5_000) { pc.pairingCode.filterNotNull().first() }
+            val wrong = if (code == "000000") "111111" else "000000"
+            assertTrue(stranger.pairWithCode("127.0.0.1", 20005, wrong) is BeamResult.Failure)
+            assertTrue(pc.activeDevices(PeerRole.NODE).isEmpty())
+            assertTrue(stranger.activeDevices(PeerRole.NODE).isEmpty())
+        } finally {
+            pc.shutdown()
+            stranger.shutdown()
             delay(200)
         }
     }

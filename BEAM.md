@@ -9,16 +9,17 @@ archivos). Beam no sabe nada del contenido que transporta ni de para qué se usa
 eso lo decide quien consuma la librería.
 
 ```
-┌───────────────┐
-│ HUB 1 (móvil) │──┐
-└───────────────┘  │     ┌────────────────┐
-┌───────────────┐  ├────►│   NODE (PC)    │
-│ HUB 2 (móvil) │──┤     │  N móviles a   │
-└───────────────┘  │     │  la vez        │
-┌───────────────┐  │     └────────────────┘
-│ HUB N (móvil) │──┘
-└───────────────┘
-  cada móvil: 1 PC activo        PC ↔ PC y móvil ↔ móvil: no soportado (§2)
+        ┌──────────┐           ┌──────────┐
+        │  Móvil A │◄─────────►│   PC 1   │
+        └──────────┘╲         ╱└──────────┘
+             ▲        ╲     ╱        ▲
+             │          ╲ ╱          │
+             │          ╱ ╲          │
+             ▼        ╱     ╲        ▼
+        ┌──────────┐╱         ╲┌──────────┐
+        │  Móvil B │◄─────────►│   PC 2   │
+        └──────────┘           └──────────┘
+   N:N: cualquiera se vincula con cualquiera (móvil↔PC, PC↔PC, móvil↔móvil)
 ```
 
 Todos en la misma red: la WiFi de casa/oficina o el hotspot del móvil (§9).
@@ -31,33 +32,33 @@ los puertos (§12).
 
 ## 1. Qué es Beam
 
-Capacidades: descubrimiento de peers en la red local, emparejamiento por código,
-canal cifrado punto a punto, mensajes tipados, petición/respuesta, archivos y pantalla
-compartida entre un PC y cualquier número de móviles vinculados (cada móvil, con un PC activo).
+Capacidades: descubrimiento de peers en la red local, emparejamiento por código, canal cifrado
+punto a punto, mensajes tipados, petición/respuesta, archivos y pantalla compartida entre
+cualquier par de dispositivos vinculados, sin límite de vínculos por dispositivo.
 
 ## 2. Roles, cardinalidad y topología
 
 Cada dispositivo arranca con un papel (`PeerRole`) y un tipo en texto libre (`deviceType`):
 
-| Papel | Quién | Puede tener activos | En el emparejamiento |
+| Papel | Quién (convención) | Puede tener activos | En el emparejamiento |
 |---|---|---|---|
-| `HUB` | el móvil | como mucho **1 nodo** (su PC) | teclea el código |
-| `NODE` | cualquier otro (`"pc"`...) | **cualquier número de hubs** (móviles) | tiene el código (en pantalla, o impreso si no tiene) |
+| `HUB` | el móvil | **cualquier número** de dispositivos | tiene código y puede teclear el de otro |
+| `NODE` | cualquier otro (`"pc"`...) | **cualquier número** de dispositivos | tiene código y puede teclear el de otro |
 
-El `deviceType` no cambia el protocolo: sirve para enseñarlo y para que la app sepa qué es
-cada cosa. Esta asimetría no es una limitación de red — una misma WiFi admite muchos clientes
-a la vez — es una regla de la propia librería:
+**Relación N:N.** El papel y el `deviceType` no limitan nada en el protocolo: sirven para que la app
+sepa qué es cada cosa (enseñarlo, filtrar, decidir quién hace cada tarea). Reglas:
 
-- **Vincular un hub nuevo en un nodo nunca desactiva los hubs ya vinculados** (el PC vincula
-  móviles con `DeviceHistoryStore.link(..., exclusive = false)`).
-- **Vincular un nodo nuevo en un hub desactiva el nodo anterior** (`exclusive = true`): se le avisa
-  con `LinkStateChanged(DESVINCULADO)` y se cierra su sesión.
-- **Un nodo siempre tiene código** (§6), también con hubs ya activos, y acepta en el handshake a un
-  hub desconocido (registro temporal hasta el `PairCodeSubmit`).
+- **Vincular uno nuevo nunca desactiva a los ya vinculados** (`DeviceHistoryStore.link(...,
+  exclusive = false)` en los dos lados). Si una app quiere un solo vínculo, desvincula ella los
+  demás con `unlink`.
+- **Todos tienen siempre un código** (§6) para el siguiente que quiera vincularse; la app decide si
+  lo enseña.
+- **Cualquier desconocido puede conectar para emparejar**: queda en un registro temporal hasta su
+  `PairCodeSubmit`. Hasta que no está vinculado, **sus mensajes de aplicación se descartan**, y un
+  código erróneo lo echa.
+- La reconexión no depende del papel: el desempate por id decide quién inicia (§11).
 
-Fuera de alcance (no implementado): conexiones hub↔hub (móvil↔móvil) o nodo↔nodo (PC↔PC).
-Añadirlas tocaría todo el protocolo: los roles, quién muestra y quién teclea el código, la
-exclusividad del hub y el desempate de la reconexión.
+`activeDevice(role)` / `activeDevices(role)` siguen filtrando por papel, para la app.
 
 ### 2.1 Segundo socket para lo pesado (BULK)
 
@@ -127,30 +128,27 @@ sealed class ControlMessage {
 }
 ```
 
-## 6. Flujo de emparejamiento (código del nodo)
+## 6. Flujo de emparejamiento (código)
 
-Es el único flujo de emparejamiento que existe en Beam (`pairWithCode`):
+Es el único flujo de emparejamiento que existe en Beam (`pairWithCode`). Lo puede iniciar
+cualquier dispositivo hacia cualquier otro:
 
-1. Un nodo genera un código corto (6 dígitos) y lo muestra de forma continua en pantalla.
-   Siempre tiene uno (puede tener N hubs) y lo cambia tras cada vinculación y tras cada código
-   erróneo, así no se puede probar por fuerza bruta.
-2. El hub descubre el nodo por beacon y lo lista. Funciona igual si comparten la
-   WiFi de casa/oficina o si comparten la conexión que el propio móvil comparte
-   (§9) — el protocolo no distingue entre esos casos.
-3. El usuario selecciona el nodo, lee el código y lo teclea en el hub.
-4. El hub manda `PairCodeSubmit(code)`. Si coincide con el que el nodo está
-   mostrando (y quien lo manda es un hub), ambos pasan a `VINCULADO` (`active =
-   true`): el nodo persiste el `deviceId` del hub (sin desactivar otros hubs ya activos),
-   el hub persiste el del nodo (desactivando el nodo activo anterior, al que avisa).
+1. Cada dispositivo tiene un código corto (6 dígitos), que la app puede mostrar. Lo cambia tras
+   cada vinculación y tras cada código erróneo, así no se puede probar por fuerza bruta.
+2. Uno descubre al otro por beacon y lo lista. Funciona igual si comparten la WiFi de casa/oficina
+   o la conexión que comparte un móvil (§9): el protocolo no distingue entre esos casos.
+3. El usuario elige el dispositivo, lee el código en su pantalla y lo teclea en el suyo.
+4. Se manda `PairCodeSubmit(code)`. Si coincide con el que el otro tiene ahora (o ya estaba
+   vinculado), ambos pasan a `VINCULADO` (`active = true`) y guardan el `deviceId` del otro, sin
+   desactivar ningún otro vínculo.
 5. A partir de aquí la reconexión es automática: no se vuelve a pedir el código.
    En cuanto comparten red, el beacon/handshake normal los reconecta porque cada
    uno ya tiene al otro como `active = true`.
-6. Una vez vinculados, ambos pueden enviarse texto y archivos libremente por el
-   canal ya cifrado.
+6. Una vez vinculados, ambos pueden enviarse mensajes y archivos libremente por el canal cifrado.
 
-**Código erróneo:** el nodo contesta `PairCodeResult(false)`, cierra la sesión y cambia de
-código. Un intento de conexión de un dispositivo que no es hub, no está vinculado y no trae
-intención de emparejar se rechaza en el handshake, sin tocar el historial.
+**Código erróneo:** se contesta `PairCodeResult(false)`, se cierra la sesión y cambia el código.
+Un intento de conexión saliente hacia un dispositivo no vinculado sin intención de emparejar se
+rechaza en el handshake, sin tocar el historial.
 
 **Dispositivos sin pantalla**: pendiente para cuando se añadan. Necesitarán un código fijo
 (impreso en una etiqueta) y, por eso mismo, un límite de intentos: un código fijo de 6
@@ -305,6 +303,10 @@ Comprobado en un iPhone SE con iOS 18.7 contra el Desktop:
   al otro, tras ~2 beacons sin conexión inicia el otro. Si llegan dos conexiones, la más nueva
   sustituye a la anterior (también cuando el otro lado reconecta con una sesión que aquí aún
   parecía viva).
+- **Sesión nueva sin desconexión** (`BeamApplication.peerSessions`): cuando una sesión sustituye a
+  otra del mismo peer, `connectedPeers` no cambia. `peerSessions` emite el id del peer en cada sesión
+  nueva, también en las sustituciones, para que la app rehaga lo que dependa de la sesión (p. ej.
+  volver a suscribirse a algo).
 - **Segundo plano**: al volver a primer plano se reabren los sockets de escucha (iOS puede
   haberlos invalidado) y se manda un beacon en el acto. Las sesiones TCP llevan keepalive corto
   (~20 s) para detectar un peer que desapareció sin cerrar.

@@ -5,7 +5,7 @@ plugins {
 }
 
 /*
- * Beam: transporte P2P cifrado entre UN móvil y UN PC, (N móviles : 1 PC)
+ * Beam: transporte P2P cifrado entre dispositivos de la misma red, relación N:N
  * Ver BEAM.md.
  */
 tasks.withType<Test>().configureEach { maxHeapSize = "128m" }

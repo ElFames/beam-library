@@ -24,6 +24,14 @@ internal interface BeamConnection {
     val discoveredDevices: StateFlow<List<DiscoveredDevice>>
     val connectedPeers: StateFlow<List<String>>
     val linkEvents: SharedFlow<LinkEvent>
+
+    /**
+     * Id del peer cada vez que se abre una sesión con él, también cuando sustituye a otra que
+     * seguía abierta (el otro lado volvió a conectar tras suspenderse o cambiar de red). En ese caso
+     * [connectedPeers] no cambia, así que quien necesite rehacer algo por sesión (volver a pedir
+     * datos, resuscribirse) debe escuchar esto.
+     */
+    val sessionOpened: SharedFlow<String>
     val incomingMessages: SharedFlow<IncomingMessage>
 
     /** Código de emparejamiento que este nodo está mostrando ahora mismo (null si no aplica). */

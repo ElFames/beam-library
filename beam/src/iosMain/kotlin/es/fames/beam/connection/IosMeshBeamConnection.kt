@@ -144,6 +144,9 @@ internal class IosMeshBeamConnection(
     private val _linkEvents = MutableSharedFlow<LinkEvent>(extraBufferCapacity = 16)
     override val linkEvents = _linkEvents.asSharedFlow()
 
+    private val _sessionOpened = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    override val sessionOpened = _sessionOpened.asSharedFlow()
+
     private val _incomingMessages = MutableSharedFlow<IncomingMessage>(extraBufferCapacity = 8)
     override val incomingMessages = _incomingMessages.asSharedFlow()
 
@@ -212,14 +215,13 @@ internal class IosMeshBeamConnection(
         }
     }
 
+    /**
+     * Todos los dispositivos tienen siempre un código para el siguiente que quiera vincularse con
+     * ellos (relación N:N: cualquiera con cualquiera). La app decide si lo enseña. Se cambia tras cada
+     * vinculación y tras cada código erróneo (sin fuerza bruta).
+     */
     private fun refreshPairingCode() {
-        // Un nodo (el PC) puede tener N hubs (móviles), así que siempre tiene código para el siguiente.
-        // Se cambia tras cada vinculación y tras cada código erróneo (sin fuerza bruta).
-        _pairingCode.value = if (myRole == PeerRole.NODE) {
-            (100_000..999_999).random().toString()
-        } else {
-            null
-        }
+        _pairingCode.value = (100_000..999_999).random().toString()
         _pairingCode.value?.let { Log.i("Código de emparejamiento: $it") }
     }
 
@@ -489,7 +491,9 @@ internal class IosMeshBeamConnection(
                 sendTo(session, encodeControl(ControlMessage.PairCodeSubmit(intent.code)))
             }
 
-            !isInitiator && myRole == PeerRole.NODE && theirHello.role == PeerRole.HUB -> {
+            !isInitiator -> {
+                // Un desconocido que nos conecta: registro temporal hasta su PairCodeSubmit (sin él no
+                // se le entregan mensajes de aplicación y el código erróneo lo echa).
                 registerPeer(theirHello, connection, channel)
             }
 
@@ -598,6 +602,7 @@ internal class IosMeshBeamConnection(
         replaced?.let { closeSession(it) }
         session.readJob = scope.launch { readLoop(session) }
         publishConnectedPeers()
+        _sessionOpened.tryEmit(hello.id)
         Log.i(
             "Peer conectado: ${hello.id} (${hello.role}, ${hello.deviceType}) desde ${connection.remoteAddress}" +
                 if (replaced != null) ", sustituye a la sesión anterior" else ""
@@ -626,7 +631,9 @@ internal class IosMeshBeamConnection(
                             .onSuccess { handleControlMessage(session, it) }
                             .onFailure { Log.e("ControlMessage desconocido de ${session.id.take(8)}: ${it.message}") }
                     is BeamFrame.Parsed.App ->
-                        _incomingMessages.emit(IncomingMessage(session.id, parsed.type, frame, parsed.payloadOffset))
+                        // Un desconocido en pleno emparejamiento todavía no puede mandar nada a la app.
+                        if (history.isActive(session.id)) _incomingMessages.emit(IncomingMessage(session.id, parsed.type, frame, parsed.payloadOffset))
+                        else Log.i("Mensaje de ${session.id.take(8)} descartado: aún no está vinculado")
                     null -> Log.e("Frame con formato desconocido de ${session.id.take(8)} (${frame.size}B), se descarta")
                 }
             } catch (e: Exception) {
@@ -657,12 +664,11 @@ internal class IosMeshBeamConnection(
 
             is ControlMessage.PairCodeSubmit -> {
                 val expected = _pairingCode.value
-                // Si ya es nuestro hub activo (p. ej. él nos había olvidado y vuelve a emparejar),
-                // no tenemos código que mostrar, pero tampoco nada que rechazar.
-                val matches = myRole == PeerRole.NODE && session.role == PeerRole.HUB &&
-                    (history.isActive(session.id) || (expected != null && expected == message.code))
+                // Si ya estaba vinculado (p. ej. él nos había olvidado y vuelve a emparejar), no hay
+                // nada que rechazar.
+                val matches = history.isActive(session.id) || (expected != null && expected == message.code)
                 if (matches) {
-                    // El PC tiene N móviles: vincular uno no desactiva a los demás.
+                    // N:N: vincular uno no desactiva a los demás.
                     history.link(session.id, session.role, session.deviceType, session.name, session.publicKeyBase64, exclusive = false)
                     refreshPairingCode()
                     sendTo(session, encodeControl(ControlMessage.PairCodeResult(true)))
@@ -678,8 +684,8 @@ internal class IosMeshBeamConnection(
             is ControlMessage.PairCodeResult -> {
                 val deferred = lock.withLock { pairingResultDeferreds.remove(session.id) }
                 if (message.success) {
-                    // El móvil tiene un solo PC: el anterior queda desvinculado (se le avisa y se cierra su sesión).
-                    history.link(session.id, session.role, session.deviceType, session.name, session.publicKeyBase64, exclusive = true).forEach { unlink(it) }
+                    // N:N: vincular uno no desactiva a los demás.
+                    history.link(session.id, session.role, session.deviceType, session.name, session.publicKeyBase64, exclusive = false)
                     refreshDiscoveredTrust(session.id)
                     _linkEvents.emit(LinkEvent.Linked(session.id, session.role, session.name))
                     deferred?.complete(BeamResult.Success(Unit))
