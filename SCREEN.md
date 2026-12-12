@@ -1,7 +1,7 @@
 # Pantallas compartidas (`es.fames.beam.screen`)
 
-Ver la pantalla de otro dispositivo vinculado en tiempo real: desde el móvil, la de cada PC;
-desde un PC, la del móvil. Capa propia sobre Beam, sin IA (`LayeringTest` lo vigila).
+Ver la pantalla de otro dispositivo vinculado en tiempo real: desde el móvil, la de su PC;
+desde el PC, la de cualquiera de sus móviles. Capa propia sobre Beam.
 
 ```kotlin
 val screens = BeamScreens(beam, capturer = DesktopScreenCapturer())   // null = no deja ver la suya
@@ -67,7 +67,7 @@ manda la app sino la extensión, que **abre ella el socket BULK** hacia el PC (�
 identidad del móvil:
 
 1. El PC pide la pantalla (`screen.start`). La app (abierta) deja en el **App Group**
-   (`group.es.fames.appintegration`) a quién mandar: IP, puerto, `streamId` y calidad
+   (p. ej. `group.com.example.myapp`) a quién mandar: IP, puerto, `streamId` y calidad
    (`IosBroadcastShare`), y abre el panel del sistema.
 2. El usuario pulsa "Iniciar emisión". La extensión (`SampleHandler.swift`) lee la petición,
    conecta con `IosBroadcastSender` (Kotlin, el framework de la app, sin Compose por el límite

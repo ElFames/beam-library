@@ -1,19 +1,200 @@
 # Beam
 
-Transporte P2P cifrado entre móviles y un PC en la misma red (N móviles : 1 PC), sin servidor:
-descubrimiento, emparejamiento por código, canal cifrado, RPC, archivos y pantalla compartida.
-Kotlin Multiplatform (Android, Desktop/JVM, iOS). Paquete `es.fames.beam`. No sabe nada de lo que
-transporta.
+**Encrypted peer-to-peer transport for Kotlin Multiplatform.** Beam lets one PC talk to many phones
+at the same time over the local network, with no server in between: devices find each other,
+pair once with a 6-digit code, and from then on exchange typed messages, request/response
+calls, files and even live screen frames over an end-to-end encrypted channel.
 
-Para usarlo como submódulo de git:
+Beam knows nothing about what it carries: your app defines its own `@Serializable` classes and
+Beam moves them.
+
+| Platform | Status |
+|---|---|
+| Android (minSdk 26) | ✅ |
+| Desktop / JVM | ✅ |
+| iOS 17+ (arm64, simulator) | ✅ |
+
+---
+
+## Capabilities
+
+- **Discovery on the LAN**: UDP beacons, no configuration. Works on any shared Wi-Fi, including a
+  phone's hotspot.
+- **One-time pairing with a code**: the PC shows a 6-digit code that changes after every pairing
+  and every wrong attempt; the phone types it. After that, devices reconnect automatically
+  whenever they share a network.
+- **End-to-end encryption**: per-device EC P-256 identity, ephemeral ECDH per connection (forward
+  secrecy), ECDSA-signed handshake and AES-256-GCM per message. Uses `java.security` on
+  JVM/Android and CryptoKit on iOS.
+- **One PC, many phones**: a PC (`NODE`) keeps any number of phones (`HUB`) connected at once.
+- **Typed messages**: `send` / `observeIncoming` with any `@Serializable` type.
+- **Request/response (RPC)**: `request` / `serve`, with timeouts and immediate failure if the
+  other side doesn't handle the type, throws, or disconnects.
+- **Files of any size**: streamed disk to disk in 128 KiB chunks with constant memory (tested:
+  100 MB with a 128 MB heap), progress callbacks, and other messages can be sent between chunks.
+- **Separate channel for heavy traffic**: files and screen frames go through a second socket per
+  peer, so control and RPC messages are never blocked.
+- **Screen sharing** (optional): watch another device's screen live (Desktop via `java.awt.Robot`,
+  Android via `MediaProjection`, iOS via ReplayKit). See [SCREEN.md](SCREEN.md).
+- **Several apps on the same device**: each app has its own `appId`, which isolates its network
+  and derives its discovery port.
+- **Unpairing propagates**: unlinking on one side is applied on the other as soon as they talk.
+
+## Limitations
+
+- **Same local network only.** There is no relay through the internet: both devices must be on
+  the same Wi-Fi (or the phone's hotspot). Beam does not create that network for you.
+- **Topology: phone ↔ PC only.** A PC can have many phones, but each phone has **one** active PC
+  (pairing a new PC deactivates the previous one). **PC ↔ PC and phone ↔ phone connections are
+  not supported**: adding them would require changes to the whole protocol (roles, pairing and
+  reconnection).
+- **Pairing needs a screen** on the PC side to show the code. Headless devices (with a fixed,
+  printed code and attempt limits) are not implemented.
+- **Both peers must run the same Beam version.** The wire format is not versioned yet.
+- **`observeIncoming` has no replay.** A message that arrives while nobody is collecting is lost.
+  Collect in something that lives as long as your app, or use `request` / `serve`.
+- **iOS specifics**: the app needs the *Local Network* permission (without it, outgoing
+  connections fail with `EHOSTUNREACH`), and sockets may be invalidated in the background. Beam
+  reopens them and reconnects when the app returns to the foreground.
+- **Screen sharing** is MJPEG (one JPEG per frame), not H.264. On iOS, sharing the whole screen
+  (not just your app) needs a Broadcast Upload Extension.
+- **Not published to Maven yet.** Use it as a Git submodule (see below).
+
+---
+
+## Installation
+
+Add the repository as a Git submodule (for example in `./Beam`) and include the module:
 
 ```kotlin
-// settings.gradle.kts del proyecto que lo usa (submódulo en ./Beam)
+// settings.gradle.kts
 include(":beam")
 project(":beam").projectDir = file("Beam/beam")
+
+// build.gradle.kts of your shared module
+commonMain.dependencies {
+    implementation(project(":beam"))
+}
 ```
 
-Docs: [BEAM.md](BEAM.md) (protocolo) y [SCREEN.md](SCREEN.md) (pantallas).
+Your Android app needs the `INTERNET` permission. On iOS, add `NSLocalNetworkUsageDescription`
+to your `Info.plist` so the system can ask for the Local Network permission.
+
+## Usage
+
+### 1. Start Beam
+
+Each platform has its own storage, used for the device identity, the paired-devices history and
+received files:
+
+```kotlin
+// Android
+val storage = AndroidBeamStorage(context)
+// Desktop (defaults to ~/.beam)
+val storage = DesktopBeamStorage()
+// iOS
+val storage = IosBeamStorage()
+
+val beam = BeamSdk.init(storage, appId = "com.example.myapp")
+```
+
+The PC starts as `NODE` and the phone as `HUB`:
+
+```kotlin
+// On the PC
+beam.start(deviceName = "Office PC", role = PeerRole.NODE, deviceType = "pc")
+
+// On the phone
+beam.start(deviceName = "Ana's phone", role = PeerRole.HUB, deviceType = "phone")
+```
+
+`beam.state` (`StateFlow<BeamState>`) tells you whether it is running, connected or failed, for
+example if the discovery port is taken.
+
+### 2. Pair once
+
+```kotlin
+// PC: show the current code on screen
+beam.pairingCode.collect { code -> showCode(code) }
+
+// Phone: list the PCs found on the network...
+beam.discoveredDevices.collect { devices -> showList(devices) }
+
+// ...and pair with the one the user picks, using the code shown on that PC
+val result = beam.pairWithCode(device.address, device.port, code)
+```
+
+If discovery is blocked on that network, pair directly with the PC's IP and its `beam.tcpPort`.
+
+From then on they reconnect on their own. `beam.connectedPeers` gives the ids of the devices
+connected right now, and `beam.linkedDevices()` gives the whole history.
+
+### 3. Exchange messages
+
+```kotlin
+@Serializable
+data class ChatMessage(val text: String)
+
+// Send
+beam.send(peerId, ChatMessage("Hi!"), ChatMessage.serializer())
+
+// Receive (collect in something that lives as long as the app)
+beam.observeIncoming(ChatMessage.serializer()).collect { (fromPeerId, message) ->
+    println("$fromPeerId says ${message.text}")
+}
+```
+
+### 4. Request / response
+
+```kotlin
+@Serializable data class GetBattery(val unit: String = "%")
+@Serializable data class Battery(val level: Int)
+
+// Side that answers
+val registration = beam.serve(GetBattery.serializer(), Battery.serializer()) { peerId, request ->
+    Battery(level = readBatteryLevel())
+}
+
+// Side that asks
+when (val result = beam.request(peerId, GetBattery(), GetBattery.serializer(), Battery.serializer())) {
+    is BeamResult.Success -> println("Battery: ${result.data.level}")
+    is BeamResult.Failure -> println("Failed: ${result.message}")
+}
+```
+
+### 5. Files
+
+```kotlin
+// Send
+beam.sendFile(peerId, BeamFileSource.fromPath("/path/to/video.mp4")) { progress ->
+    println("${(progress * 100).toInt()} %")
+}
+
+// Receive: files are already on disk when they arrive
+beam.incomingFiles.collect { file -> println("Received ${file.name} at ${file.path}") }
+```
+
+### 6. Unpair and stop
+
+```kotlin
+beam.unlink(deviceId)   // the other side is notified as soon as they talk
+beam.shutdown()
+```
+
+---
+
+## Documentation
+
+- [BEAM.md](BEAM.md): protocol specification (roles, pairing, cryptography, framing, files,
+  iOS details and ports). *In Spanish.*
+- [SCREEN.md](SCREEN.md): screen sharing. *In Spanish.*
+
+## Running the tests
+
+```bash
+./gradlew :beam:jvmTest                  # JVM (real sockets on loopback)
+./gradlew :beam:iosSimulatorArm64Test    # iOS simulator
+```
 
 ## License
 

@@ -2,22 +2,26 @@
 
 
 Beam es la capa de transporte (paquete `es.fames.beam` del módulo `beam` de este repo, entrada
-`BeamSdk.init(storage, appId)`) y se puede usar sola, sin nada de IA. Conecta
+`BeamSdk.init(storage, appId)`). Conecta
 uno o varios móviles con un ordenador (Desktop) sobre la misma red, sin ningún
 servidor intermedio: descubrimiento, emparejamiento, cifrado y mensajería (texto y
 archivos). Beam no sabe nada del contenido que transporta ni de para qué se usa —
 eso lo decide quien consuma la librería.
 
 ```
-┌──────────────┐                                ┌──────────────────────┐
-│  HUB (móvil)  │◄──────────────────────────────►│  NODE 1 (pc)          │
-│ (Android/iOS) │      1:N — ver §2               │  NODE 2 (pc)          │
-│               │                                 │  NODE N (lavadora...) │
-└──────────────┘                                └──────────────────────┘
-
-Cuando no hay red compartida: el móvil comparte su propia conexión (hotspot local en
-Android, Hotspot personal en iOS) y el PC se une a ella — ver §9.
+┌───────────────┐
+│ HUB 1 (móvil) │──┐
+└───────────────┘  │     ┌────────────────┐
+┌───────────────┐  ├────►│   NODE (PC)    │
+│ HUB 2 (móvil) │──┤     │  N móviles a   │
+└───────────────┘  │     │  la vez        │
+┌───────────────┐  │     └────────────────┘
+│ HUB N (móvil) │──┘
+└───────────────┘
+  cada móvil: 1 PC activo        PC ↔ PC y móvil ↔ móvil: no soportado (§2)
 ```
+
+Todos en la misma red: la WiFi de casa/oficina o el hotspot del móvil (§9).
 
 Uso: `BeamSdk.init(storage, appId)` y luego `start(nombre, PeerRole.HUB | PeerRole.NODE,
 deviceType)`. El `appId` es obligatorio: separa las redes de apps distintas y de él salen
@@ -28,8 +32,8 @@ los puertos (§12).
 ## 1. Qué es Beam
 
 Capacidades: descubrimiento de peers en la red local, emparejamiento por código,
-canal cifrado punto a punto, y envío de mensajes (texto y archivos)
-entre un móvil y cualquier número de Desktops vinculados.
+canal cifrado punto a punto, mensajes tipados, petición/respuesta, archivos y pantalla
+compartida entre un PC y cualquier número de móviles vinculados (cada móvil, con un PC activo).
 
 ## 2. Roles, cardinalidad y topología
 
@@ -40,7 +44,7 @@ Cada dispositivo arranca con un papel (`PeerRole`) y un tipo en texto libre (`de
 | `HUB` | el móvil | como mucho **1 nodo** (su PC) | teclea el código |
 | `NODE` | cualquier otro (`"pc"`...) | **cualquier número de hubs** (móviles) | tiene el código (en pantalla, o impreso si no tiene) |
 
-El `deviceType` no cambia el protocolo: sirve para enseñarlo y para que la IA sepa qué es
+El `deviceType` no cambia el protocolo: sirve para enseñarlo y para que la app sepa qué es
 cada cosa. Esta asimetría no es una limitación de red — una misma WiFi admite muchos clientes
 a la vez — es una regla de la propia librería:
 
@@ -51,13 +55,15 @@ a la vez — es una regla de la propia librería:
 - **Un nodo siempre tiene código** (§6), también con hubs ya activos, y acepta en el handshake a un
   hub desconocido (registro temporal hasta el `PairCodeSubmit`).
 
-Fuera de alcance (no implementado): emparejamiento hub↔hub o nodo↔nodo.
+Fuera de alcance (no implementado): conexiones hub↔hub (móvil↔móvil) o nodo↔nodo (PC↔PC).
+Añadirlas tocaría todo el protocolo: los roles, quién muestra y quién teclea el código, la
+exclusividad del hub y el desempate de la reconexión.
 
 ### 2.1 Segundo socket para lo pesado (BULK)
 
 Cada sesión es un socket TCP por peer. Lo pesado (trozos de archivo, fotogramas de pantalla)
 va por un **segundo socket por peer y sentido**, para que no bloquee al principal (control, RPC,
-chat, pasos de la IA):
+mensajes):
 
 - Lo abre quien va a mandar algo pesado, la primera vez, hacia el `tcpPort` que el otro anunció
   en su `HandshakeHello`. Mismo handshake y mismo cifrado, con `purpose = "bulk"`.
@@ -188,33 +194,21 @@ autenticación por firma.
 
 ## 9. Compartir red sin router
 
-Beam descubre y empareja por beacon UDP + handshake TCP — funciona en cuanto
-móvil y Desktop comparten la misma red WiFi (§6). Cuando no hay ninguna red que
-compartir (fuera de casa/oficina), es el propio móvil quien comparte su conexión
-con el Desktop:
+Beam descubre y empareja por beacon UDP + handshake TCP: funciona en cuanto móvil y Desktop
+comparten la misma red, sea cual sea (§6). Cuando no hay ninguna red que compartir (fuera de
+casa/oficina), basta con que el móvil comparta su conexión y el PC se una a ella:
 
-- **Android**: `WifiManager.startLocalOnlyHotspot()` — levanta un hotspot
-  temporal con SSID/clave aleatorios. No comparte internet a propósito
-  (restricción de la API): solo sirve para que el Desktop se una y compartan
-  red para Beam.
-- **iOS**: Hotspot personal (Ajustes → Hotspot personal, o el Centro de
-  Control), activado a mano por el usuario — Apple no expone ninguna API para
-  que una app de terceros lo active. A diferencia del de Android, este sí
-  comparte internet real (datos móviles).
-- En ambos casos, el Desktop se une a esa red igual que a cualquier WiFi
-  (`WifiJoiner`/`DesktopWifiJoiner`), tecleando el SSID/clave que el móvil
-  muestra en pantalla. En cuanto están en la misma red, el beacon y el handshake
-  de Beam funcionan igual que en cualquier WiFi, sin código adicional.
+- **iOS**: Hotspot personal (Ajustes → Hotspot personal), activado a mano por el usuario. Apple
+  no expone ninguna API para que una app lo active.
+- **Android**: el hotspot del sistema, o uno "solo local" que la app puede levantar con
+  `WifiManager.startLocalOnlyHotspot()` (SSID y clave aleatorios, sin internet).
 
-Limitaciones:
+**Beam no crea esa red**: ni levanta el hotspot ni une al PC a él. Eso lo hace el usuario o la
+app que use Beam. En cuanto están en la misma red, el beacon y el handshake funcionan igual que en
+cualquier WiFi.
 
-- **Android**: el Desktop no recibe internet a través del hotspot local (es
-  "solo local" por diseño de la API).
-- **iOS**: el Hotspot personal sí da internet, pero activarlo es un paso manual
-  del usuario en Ajustes, no algo que la app pueda automatizar.
-- Beam es P2P y 100% offline: nunca pasa por un servidor. Sigue aplicando el
-  límite de proximidad real — esto no sustituye a "estar en el mismo sitio",
-  solo evita depender de que ya exista una red compartida.
+Beam es P2P y 100 % local: nunca pasa por un servidor ni por internet, así que los dispositivos
+tienen que estar en el mismo sitio.
 
 ## 10. Mensajes de aplicación (`send`/`observeIncoming`)
 
@@ -242,18 +236,13 @@ aplicación mirando solo el primer byte, y `observeIncoming<T>` descarta por
 JSON parecida no pueden cruzarse ni decodificarse en el suscriptor
 equivocado. La cabecera va dentro del cifrado, así que AES-GCM la autentica.
 
-Antes era un `Envelope(type, payload: JsonElement)`: cada suscriptor y el
-`readLoop` decodificaban y parseaban el mensaje entero solo para leer el tipo,
-y con un archivo de unos MB eso multiplicaba las copias en memoria hasta dar
-`OutOfMemoryError` en Android. El formato no es compatible con el anterior:
-ambos peers tienen que llevar la misma versión de Beam.
+Ambos peers tienen que llevar la misma versión de Beam: el formato todavía no lleva versión.
 
 **Ojo: `observeIncoming` no guarda nada para quien llegue tarde.** Por debajo es
 un `SharedFlow` sin `replay`: un mensaje que llega cuando nadie lo está
 recolectando se pierde. La app debe suscribirse en algo que viva lo mismo que
 ella (no en una pantalla que se compone y se descompone al cambiar de pestaña):
-`composeApp` recoge los `MediaMessage` en `App.kt` por esto mismo. Para petición/respuesta,
-usar `request`/`serve` (§10.1), que no tienen este problema.
+Para petición/respuesta, usar `request`/`serve` (§10.1), que no tienen este problema.
 
 ### 10.1 Petición/respuesta (`request`/`serve`)
 
@@ -297,7 +286,6 @@ tamaño anunciado; si falta o sobra algo, si llega `file_abort` o si se pierde l
 Android, un `content://` sin copiarlo a memoria). Un `BeamStorage` sin `filesDirectory` no
 acepta archivos.
 
-`MediaMessage` (archivo entero en JSON + base64) queda obsoleto.
 
 ## 11. Particularidades de iOS (descubrimiento y reconexión)
 
