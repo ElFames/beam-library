@@ -14,3 +14,7 @@ project(":beam").projectDir = file("Beam/beam")
 ```
 
 Docs: [BEAM.md](BEAM.md) (protocolo) y [SCREEN.md](SCREEN.md) (pantallas).
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
