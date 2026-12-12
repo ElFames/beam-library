@@ -1,0 +1,5 @@
+language = Objective-C
+package = es.fames.beam.native.cryptokit
+headers = BeamCryptoKit-Swift.h
+# El .a va dentro del klib: quien consuma beam lo enlaza sin configurar nada.
+staticLibraries = libBeamCryptoKit.a
