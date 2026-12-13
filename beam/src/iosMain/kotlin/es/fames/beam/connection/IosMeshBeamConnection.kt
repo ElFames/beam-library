@@ -1,5 +1,6 @@
 package es.fames.beam.connection
 
+import es.fames.beam.core.BeamIO
 import es.fames.beam.core.BeamCrypto
 import es.fames.beam.core.BeamLock
 import es.fames.beam.core.DeviceHistoryStore
@@ -48,7 +49,7 @@ import kotlin.time.TimeSource
  * (cardinalidad §2, estados §3, flujo de emparejamiento §6) para el modelo completo.
  *
  * Lo que aquí es distinto a propósito, por cómo se comporta iOS:
- * - Todo lo bloqueante (accept, recv de cada peer, beacons) va en [Dispatchers.IO]: en
+ * - Todo lo bloqueante (accept, recv de cada peer, beacons) va en [BeamIO]: en
  *   `Dispatchers.Default` (tantos hilos como núcleos) dos o tres peers bastaban para dejar sin
  *   hilos al resto de la app.
  * - Los sockets de escucha (UDP y TCP) se reabren solos si fallan o no se pudieron abrir: iOS los
@@ -105,7 +106,7 @@ internal class IosMeshBeamConnection(
     private var myRole: PeerRole = PeerRole.HUB
     private var myDeviceType: String = "movil"
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope = CoroutineScope(BeamIO + SupervisorJob())
     private val lock = BeamLock()
 
     private var loopJobs: List<Job> = emptyList()
@@ -252,7 +253,7 @@ internal class IosMeshBeamConnection(
      * medias se escucha (`receive` vuelve como mucho cada segundo). Si el socket deja de servir se
      * tira y se abre otro en la siguiente vuelta.
      */
-    private suspend fun beaconLoop() = withContext(Dispatchers.IO) {
+    private suspend fun beaconLoop() = withContext(BeamIO) {
         var lastSent: TimeMark? = null
         var lastSendErrors = ""
         while (isActive) {
@@ -363,7 +364,7 @@ internal class IosMeshBeamConnection(
     // Conexión saliente / entrante
     // ---------------------------------------------------------------------
 
-    override suspend fun connectDirect(host: String, port: Int): BeamResult<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun connectDirect(host: String, port: Int): BeamResult<Unit> = withContext(BeamIO) {
         try {
             performHandshake(connectTcp(host, port), isInitiator = true, intent = null)
             BeamResult.Success(Unit)
@@ -378,7 +379,7 @@ internal class IosMeshBeamConnection(
      * app toca la red local, iOS enseña el permiso de "Red local" y mientras tanto el `connect`
      * falla al instante. Un código incorrecto no se reintenta.
      */
-    override suspend fun pairWithCode(host: String, port: Int, code: String): BeamResult<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun pairWithCode(host: String, port: Int, code: String): BeamResult<Unit> = withContext(BeamIO) {
         var lastError = "sin respuesta"
         try {
             withTimeout(codePairingTimeoutMs) {
@@ -416,7 +417,7 @@ internal class IosMeshBeamConnection(
             ?.also { tcpServer = it; lastTcpPort = it.port }
     }
 
-    private suspend fun acceptLoop() = withContext(Dispatchers.IO) {
+    private suspend fun acceptLoop() = withContext(BeamIO) {
         while (isActive) {
             if (lock.withLock { tcpReopenRequested.also { tcpReopenRequested = false } }) {
                 lock.withLock { tcpServer.also { tcpServer = null } }?.close()
@@ -448,7 +449,7 @@ internal class IosMeshBeamConnection(
      * ver docs/BEAM.md §6 para el detalle de cada rama. Si falla, cierra la conexión y resuelve
      * el emparejamiento en curso (si lo hay) con el error, además de relanzarlo.
      */
-    private suspend fun performHandshake(connection: TcpConnection, isInitiator: Boolean, intent: PairingIntent?) = withContext(Dispatchers.IO) {
+    private suspend fun performHandshake(connection: TcpConnection, isInitiator: Boolean, intent: PairingIntent?) = withContext(BeamIO) {
         try {
             connection.setReadTimeout(handshakeTimeoutMs)
             handshake(connection, isInitiator, intent)
@@ -533,7 +534,7 @@ internal class IosMeshBeamConnection(
     }
 
     /** Solo mensajes de aplicación: el control va siempre por el principal. */
-    private suspend fun bulkReadLoop(session: PeerSession, connection: TcpConnection, channel: SecureChannel) = withContext(Dispatchers.IO) {
+    private suspend fun bulkReadLoop(session: PeerSession, connection: TcpConnection, channel: SecureChannel) = withContext(BeamIO) {
         try {
             while (isActive) {
                 val frame = IosFraming.receiveRaw(connection, channel)
@@ -552,7 +553,7 @@ internal class IosMeshBeamConnection(
     private suspend fun bulkLinkFor(session: PeerSession): BulkLink? = session.bulkMutex.withLock {
         session.bulkOut?.let { return@withLock it }
         if (session.bulkUnavailable) return@withLock null
-        val link = if (session.peerTcpPort == 0) null else withContext(Dispatchers.IO) {
+        val link = if (session.peerTcpPort == 0) null else withContext(BeamIO) {
             runCatching {
                 val connection = connectTcp(session.connection.remoteAddress, session.peerTcpPort)
                 connection.setReadTimeout(handshakeTimeoutMs)
@@ -621,7 +622,7 @@ internal class IosMeshBeamConnection(
         send(peerId, encodeControl(message), null, bulk = false)
     }
 
-    private suspend fun readLoop(session: PeerSession) = withContext(Dispatchers.IO) {
+    private suspend fun readLoop(session: PeerSession) = withContext(BeamIO) {
         while (isActive) {
             try {
                 val frame = IosFraming.receiveRaw(session.connection, session.channel)
@@ -737,7 +738,7 @@ internal class IosMeshBeamConnection(
             if (link != null) {
                 return try {
                     link.writeMutex.withLock {
-                        withContext(Dispatchers.IO) { IosFraming.sendRaw(link.connection, data, link.channel, onProgress) }
+                        withContext(BeamIO) { IosFraming.sendRaw(link.connection, data, link.channel, onProgress) }
                     }
                     BeamResult.Success(Unit)
                 } catch (e: Exception) {
@@ -755,7 +756,7 @@ internal class IosMeshBeamConnection(
     private suspend fun sendTo(session: PeerSession, data: ByteArray, onProgress: ((Float) -> Unit)? = null): BeamResult<Unit> {
         return try {
             session.writeMutex.withLock {
-                withContext(Dispatchers.IO) {
+                withContext(BeamIO) {
                     IosFraming.sendRaw(session.connection, data, session.channel, onProgress)
                 }
             }

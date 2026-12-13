@@ -1,5 +1,6 @@
 package es.fames.beam.files
 
+import es.fames.beam.core.BeamIO
 import es.fames.beam.connection.BeamFrame
 import es.fames.beam.connection.IncomingMessage
 import es.fames.beam.core.BeamLock
@@ -60,7 +61,7 @@ internal class BeamFileTransfers(
         source: BeamFileSource,
         description: String,
         onProgress: ((Float) -> Unit)?,
-    ): BeamResult<String> = withContext(Dispatchers.IO) {
+    ): BeamResult<String> = withContext(BeamIO) {
         val transferId = Uuid.random().toString()
         val size = source.size
         val begin = FileBegin(transferId, source.name, source.mimeType, size, description)
@@ -111,9 +112,9 @@ internal class BeamFileTransfers(
     suspend fun dispatch(message: IncomingMessage): Boolean {
         val type = message.type
         when {
-            type.startsWith(FILE_CHUNK_TYPE) -> withContext(Dispatchers.IO) { onChunk(message, type.removePrefix(FILE_CHUNK_TYPE)) }
-            type == BEGIN -> decode(message, FileBegin.serializer())?.let { withContext(Dispatchers.IO) { onBegin(message.peerId, it) } }
-            type == END -> decode(message, FileEnd.serializer())?.let { withContext(Dispatchers.IO) { onEnd(message.peerId, it.transferId) } }
+            type.startsWith(FILE_CHUNK_TYPE) -> withContext(BeamIO) { onChunk(message, type.removePrefix(FILE_CHUNK_TYPE)) }
+            type == BEGIN -> decode(message, FileBegin.serializer())?.let { withContext(BeamIO) { onBegin(message.peerId, it) } }
+            type == END -> decode(message, FileEnd.serializer())?.let { withContext(BeamIO) { onEnd(message.peerId, it.transferId) } }
             type == ABORT -> decode(message, FileAbort.serializer())?.let {
                 Log.i("Transferencia ${it.transferId.take(8)} cancelada por el otro lado: ${it.reason}")
                 discard(it.transferId)

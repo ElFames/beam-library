@@ -1,5 +1,6 @@
 package es.fames.beam.connection
 
+import es.fames.beam.core.BeamIO
 import es.fames.beam.core.BeamCrypto
 import es.fames.beam.core.BeamProtocol
 import es.fames.beam.core.DeviceHistoryStore
@@ -104,7 +105,7 @@ internal class MeshBeamConnection(
     private var myRole: PeerRole = PeerRole.HUB
     private var myDeviceType: String = "movil"
 
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope = CoroutineScope(BeamIO + SupervisorJob())
     private val stateMutex = Mutex()
 
     private var serverSocket: ServerSocket? = null
@@ -252,7 +253,7 @@ internal class MeshBeamConnection(
 
     private fun currentBeacon() = Beacon(appId, identity.id, deviceName, myRole, myDeviceType, tcpPort ?: 0)
 
-    private suspend fun beaconSendLoop() = withContext(Dispatchers.IO) {
+    private suspend fun beaconSendLoop() = withContext(BeamIO) {
         val socket = udpSocket ?: return@withContext
         val targets = broadcastAddresses()
         Log.i("Beacon: enviando a ${targets.joinToString { it.hostAddress ?: "?" }} (puerto $beaconPort)")
@@ -273,7 +274,7 @@ internal class MeshBeamConnection(
         }
     }
 
-    private suspend fun beaconListenLoop() = withContext(Dispatchers.IO) {
+    private suspend fun beaconListenLoop() = withContext(BeamIO) {
         val socket = udpSocket ?: return@withContext
         val buffer = ByteArray(1024)
         while (isActive) {
@@ -365,7 +366,7 @@ internal class MeshBeamConnection(
     // Conexión saliente / entrante
     // ---------------------------------------------------------------------
 
-    override suspend fun connectDirect(host: String, port: Int): BeamResult<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun connectDirect(host: String, port: Int): BeamResult<Unit> = withContext(BeamIO) {
         try {
             performHandshake(openSocket(host, port), isInitiator = true, intent = null)
             BeamResult.Success(Unit)
@@ -375,7 +376,7 @@ internal class MeshBeamConnection(
         }
     }
 
-    override suspend fun pairWithCode(host: String, port: Int, code: String): BeamResult<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun pairWithCode(host: String, port: Int, code: String): BeamResult<Unit> = withContext(BeamIO) {
         val result = CompletableDeferred<BeamResult<Unit>>()
         try {
             performHandshake(openSocket(host, port), isInitiator = true, intent = PairingIntent.Code(code, result))
@@ -393,7 +394,7 @@ internal class MeshBeamConnection(
         connect(java.net.InetSocketAddress(host, port), 5_000)
     }
 
-    private suspend fun acceptLoop() = withContext(Dispatchers.IO) {
+    private suspend fun acceptLoop() = withContext(BeamIO) {
         val server = serverSocket ?: return@withContext
         while (isActive) {
             try {
@@ -420,7 +421,7 @@ internal class MeshBeamConnection(
      * más abajo para el caso "ni vinculado, ni intención, ni auto-link de acceptor:
      * rechazar".
      */
-    private suspend fun performHandshake(socket: Socket, isInitiator: Boolean, intent: PairingIntent?) = withContext(Dispatchers.IO) {
+    private suspend fun performHandshake(socket: Socket, isInitiator: Boolean, intent: PairingIntent?) = withContext(BeamIO) {
         val negotiation = negotiate(socket, isInitiator, PURPOSE_MAIN)
         if (negotiation is Negotiation.Rejected) {
             (intent as? PairingIntent.Code)?.result?.complete(BeamResult.Failure(negotiation.reason))
@@ -555,7 +556,7 @@ internal class MeshBeamConnection(
     }
 
     /** Solo mensajes de aplicación: el control va siempre por el principal. */
-    private suspend fun bulkReadLoop(peerId: String, session: PeerSession?, socket: Socket, channel: SecureChannel) = withContext(Dispatchers.IO) {
+    private suspend fun bulkReadLoop(peerId: String, session: PeerSession?, socket: Socket, channel: SecureChannel) = withContext(BeamIO) {
         val input = socket.getInputStream()
         try {
             while (isActive) {
@@ -590,7 +591,7 @@ internal class MeshBeamConnection(
         session.bulkOut?.let { return@withLock it }
         if (session.bulkUnavailable) return@withLock null
         val host = session.remoteHost
-        val link = if (host == null || session.peerTcpPort == 0) null else withContext(Dispatchers.IO) {
+        val link = if (host == null || session.peerTcpPort == 0) null else withContext(BeamIO) {
             runCatching {
                 val socket = openSocket(host, session.peerTcpPort)
                 when (val n = negotiate(socket, isInitiator = true, purpose = PURPOSE_BULK)) {
@@ -643,7 +644,7 @@ internal class MeshBeamConnection(
         send(peerId, encodeControl(message), null, bulk = false)
     }
 
-    private suspend fun readLoop(session: PeerSession) = withContext(Dispatchers.IO) {
+    private suspend fun readLoop(session: PeerSession) = withContext(BeamIO) {
         val input = session.socket.getInputStream()
         while (isActive) {
             try {
@@ -777,7 +778,7 @@ internal class MeshBeamConnection(
             if (link != null) {
                 return try {
                     link.writeMutex.withLock {
-                        withContext(Dispatchers.IO) {
+                        withContext(BeamIO) {
                             BeamProtocol.sendRawWithProgress(link.socket.getOutputStream(), data, link.channel, onProgress = onProgress)
                         }
                     }
@@ -794,7 +795,7 @@ internal class MeshBeamConnection(
         }
         return try {
             session.writeMutex.withLock {
-                withContext(Dispatchers.IO) {
+                withContext(BeamIO) {
                     BeamProtocol.sendRawWithProgress(
                         session.socket.getOutputStream(),
                         data,

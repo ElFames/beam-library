@@ -11,6 +11,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -200,6 +202,42 @@ class MeshBeamConnectionTest {
             pcB.shutdown()
             phoneA.shutdown()
             phoneB.shutdown()
+            delay(200)
+        }
+    }
+
+    @Test
+    fun `un anfitrion con 20 moviles a la vez - juego de preguntas`() = runBlocking {
+        val host = BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 21000, requestedTcpPort = 21500))
+        val players = (1..20).map { i ->
+            BeamApplication(InMemoryStorage(), MeshBeamConnection(TEST_APP_ID, beaconPort = 21000 + i, requestedTcpPort = 21500 + i))
+        }
+        try {
+            host.start("Anfitrion", PeerRole.NODE, "pc")
+            players.forEachIndexed { i, p -> p.start("Jugador ${i + 1}", PeerRole.HUB, "movil") }
+
+            // Cada jugador teclea el código que enseña el anfitrión (cambia tras cada vinculación).
+            players.forEach { p ->
+                val code = withTimeout(5_000) { host.pairingCode.filterNotNull().first() }
+                assertTrue(p.pairWithCode("127.0.0.1", 21500, code) is BeamResult.Success)
+                withTimeout(5_000) { host.pairingCode.first { it != code } }
+            }
+            val ids = players.map { it.deviceId }.toSet()
+            withTimeout(15_000) { host.connectedPeers.first { it.toSet() == ids } }
+
+            // El anfitrión manda la pregunta a todos y cada uno contesta.
+            val answers = async(start = CoroutineStart.UNDISPATCHED) {
+                host.observeIncoming(TypeB.serializer()).take(20).toList()
+            }
+            val questions = players.map { p -> async(start = CoroutineStart.UNDISPATCHED) { p.observeIncoming(TypeA.serializer()).first() } }
+            players.forEach { p -> assertTrue(host.send(p.deviceId, TypeA("¿Capital de Francia?"), TypeA.serializer()) is BeamResult.Success) }
+            questions.forEach { assertEquals("¿Capital de Francia?", withTimeout(10_000) { it.await() }.second.value) }
+            players.forEachIndexed { i, p -> assertTrue(p.send(host.deviceId, TypeB("París ${i + 1}"), TypeB.serializer()) is BeamResult.Success) }
+            val received = withTimeout(10_000) { answers.await() }
+            assertEquals(ids, received.map { it.first }.toSet())
+        } finally {
+            host.shutdown()
+            players.forEach { it.shutdown() }
             delay(200)
         }
     }

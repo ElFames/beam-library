@@ -29,7 +29,8 @@ Beam moves them.
   JVM/Android and CryptoKit on iOS.
 - **Many-to-many**: every device can be paired with any number of others and stay connected to all
   of them at once. Pairing a new one never unpairs the previous ones. Unpaired devices can't send
-  messages to your app.
+  messages to your app. Tested with one host and 20 phones connected at the same time (e.g. a
+  quiz game at home).
 - **Reconnection-aware**: `peerSessions` fires on every new session with a peer, even when it
   silently replaces an old one (e.g. a phone coming back from the background), so you can
   re-subscribe to whatever depends on the session.
