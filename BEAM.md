@@ -198,12 +198,20 @@ casa/oficina), basta con que el móvil comparta su conexión y el PC se una a el
 
 - **iOS**: Hotspot personal (Ajustes → Hotspot personal), activado a mano por el usuario. Apple
   no expone ninguna API para que una app lo active.
-- **Android**: el hotspot del sistema, o uno "solo local" que la app puede levantar con
-  `WifiManager.startLocalOnlyHotspot()` (SSID y clave aleatorios, sin internet).
+- **Android**: el hotspot del sistema, o uno "solo local" que levanta la app con
+  `LocalHotspotController` (SSID y clave aleatorios, sin internet).
 
-**Beam no crea esa red**: ni levanta el hotspot ni une al PC a él. Eso lo hace el usuario o la
-app que use Beam. En cuanto están en la misma red, el beacon y el handshake funcionan igual que en
-cualquier WiFi.
+**Beam no crea esa red por su cuenta**: lo hace el usuario, o la app con estas piezas opcionales de
+`es.fames.beam.connectivity`:
+
+| Pieza | Plataforma | Qué hace |
+|---|---|---|
+| `LocalHotspotController` | Android | Crea la red local (`start`/`stop`; la red en `hotspot`, el fallo en `error`). La app declara y pide los permisos: `CHANGE_WIFI_STATE` y, en Android 13+, `NEARBY_WIFI_DEVICES`; antes, `ACCESS_FINE_LOCATION` con la ubicación encendida. |
+| `LocalHotspotInfo.toWifiQr()` | Todas | El texto de un QR de WiFi, para unirse con la cámara sin teclear la clave. |
+| `DesktopWifiJoiner` | macOS | Une el ordenador a una WiFi. Lo desconecta de la que tenga: solo cuando lo pida el usuario. |
+
+En cuanto están en la misma red, el beacon y el handshake funcionan igual que en cualquier WiFi, aunque
+la red se haya creado con Beam ya en marcha: las direcciones de broadcast se miran en cada beacon.
 
 Beam es P2P y 100 % local: nunca pasa por un servidor ni por internet, así que los dispositivos
 tienen que estar en el mismo sitio.

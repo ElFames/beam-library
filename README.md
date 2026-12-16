@@ -21,6 +21,8 @@ Beam moves them.
 
 - **Discovery on the LAN**: UDP beacons, no configuration. Works on any shared Wi-Fi, including a
   phone's hotspot.
+- **No router needed** (optional): an Android device can create a local Wi-Fi network from the app
+  and show it as a QR code for the others to join.
 - **One-time pairing with a code**: every device has a 6-digit code that changes after every
   pairing and every wrong attempt; the other device types it. After that, devices reconnect
   automatically whenever they share a network.
@@ -50,7 +52,8 @@ Beam moves them.
 ## Limitations
 
 - **Same local network only.** There is no relay through the internet: both devices must be on
-  the same Wi-Fi (or the phone's hotspot). Beam does not create that network for you.
+  the same Wi-Fi (or the phone's hotspot). Only Android can create that network from the app; on
+  iOS the user has to turn on Personal Hotspot in Settings.
 - **Pairing needs a screen** on the device that shows the code. Headless devices (with a fixed,
   printed code and attempt limits) are not implemented.
 - **Want a single link?** Beam no longer enforces it: if your app needs, say, one PC per phone,
@@ -180,7 +183,23 @@ beam.sendFile(peerId, BeamFileSource.fromPath("/path/to/video.mp4")) { progress 
 beam.incomingFiles.collect { file -> println("Received ${file.name} at ${file.path}") }
 ```
 
-### 6. Unpair and stop
+### 6. Without a router
+
+```kotlin
+// Android: create a local network (no internet). The system picks a random name and password.
+val hotspot = LocalHotspotController(context)
+hotspot.start()
+hotspot.hotspot.collect { network -> network?.let { showQr(it.toWifiQr()) } }
+
+// macOS (optional): join it from the app. This leaves the current Wi-Fi.
+DesktopWifiJoiner().join(ssid, passphrase)
+```
+
+Your app must declare and request the permissions: `CHANGE_WIFI_STATE` plus `NEARBY_WIFI_DEVICES` on
+Android 13+, or `ACCESS_FINE_LOCATION` (with location turned on) on earlier versions. To keep the
+network alive in the background, run a foreground service.
+
+### 7. Unpair and stop
 
 ```kotlin
 beam.unlink(deviceId)   // the other side is notified as soon as they talk
