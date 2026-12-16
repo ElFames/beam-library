@@ -255,10 +255,16 @@ internal class MeshBeamConnection(
 
     private suspend fun beaconSendLoop() = withContext(BeamIO) {
         val socket = udpSocket ?: return@withContext
-        val targets = broadcastAddresses()
-        Log.i("Beacon: enviando a ${targets.joinToString { it.hostAddress ?: "?" }} (puerto $beaconPort)")
+        var lastTargets = emptyList<InetAddress>()
         var lastErrors = ""
         while (isActive) {
+            // En cada beacon: la red puede aparecer o cambiar después de arrancar (otra WiFi, un
+            // hotspot recién creado).
+            val targets = broadcastAddresses()
+            if (targets != lastTargets) {
+                Log.i("Beacon: enviando a ${targets.joinToString { it.hostAddress ?: "?" }} (puerto $beaconPort)")
+                lastTargets = targets
+            }
             val bytes = BeamProtocol.json.encodeToString(currentBeacon()).encodeToByteArray()
             val errors = targets.mapNotNull { target ->
                 runCatching { socket.send(DatagramPacket(bytes, bytes.size, target, beaconPort)) }
